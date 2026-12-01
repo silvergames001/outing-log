@@ -22,7 +22,9 @@
       document.body.appendChild(box);
       requestAnimationFrame(function () { requestAnimationFrame(function () { if (box) box.style.opacity = 1; }); });
     }
-    var ic = st === 'banned' ? '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#f04452" stroke-width="2.6" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>' : '';
+    var ic = st === 'banned'
+      ? '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#f04452" stroke-width="2.6" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#f5b301" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
     box.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:22px;font-weight:700;color:#333d4b;letter-spacing:-.02em">' + ic + '<span>' + m[0] + '</span></div>' +
       '<div style="font-size:14px;font-weight:500;color:#8b95a1;line-height:1.55">' + m[1] + '</div>' +
       (st === 'paused' ? '<button type="button" id="stuRetry" style="margin-top:14px;border:none;border-radius:16px;background:#3182f6;color:#fff;font:700 16px inherit;font-family:inherit;padding:15px 28px">다시 확인</button>' : '');
@@ -39,14 +41,32 @@
   }
   function apply(st) { if (st === 'banned' || st === 'paused') showBlock(st); else if (blocked) hideBlock(); }
 
-  function ping(ev, detail, n, m) {
+  var registered = false;   // 서버에 학생으로 등록됐는지(등록 신호가 한 번이라도 성공했는지)
+  /* 매니저 목록(설정)이 로드되기 전에는 기본 목록(Ⓜ️ 표기)으로 보내질 수 있어서, 로드될 때까지 최대 2.5초 기다렸다가 보냄 */
+  var cfgReady = Promise.race([window.__cfgP || Promise.resolve(), new Promise(function (r) { setTimeout(r, 2500); })]);
+  function ping(ev, detail, n, m, tries) {
+    return cfgReady.then(function () { return doPing(ev, detail, n, m, tries); });
+  }
+  function doPing(ev, detail, n, m, tries) {
     var name = n || store.name, mgr = m || store.mgr;
     if (!name || !mgr) return Promise.resolve();
+    tries = tries || 0;
+    /* 아직 등록 안 됐으면 확인 신호('check') 대신 'open'으로 보내서 서버가 학생으로 등록하게 함 */
+    var send = (ev === 'check' && !registered) ? 'open' : ev;
     return fetch('/api/students', {
       method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'ping', id: id, name: name, mgr: mgr, ev: ev, detail: detail || '' })
-    }).then(function (r) { return r.json(); }).then(function (j) { wins = j.wins || []; apply(j.status); }).catch(function () { });
+      body: JSON.stringify({ action: 'ping', id: id, name: name, mgr: mgr, ev: send, detail: detail || '' })
+    }).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); }).then(function (j) {
+      if (send !== 'check') registered = true;
+      wins = j.wins || []; apply(j.status);
+    }).catch(function () {
+      /* 등록·기록 신호가 실패하면 몇 초 뒤 다시 보냄 (최대 3번) */
+      if (send !== 'check' && tries < 3) setTimeout(function () { ping(send, detail, n, m, tries + 1); }, 4000 * (tries + 1));
+    });
   }
+  /* 화면 복귀·포커스 등이 동시에 여러 번 와도 확인 요청은 한 번만 */
+  var lastSoft = 0;
+  function softCheck() { var t = Date.now(); if (t - lastSoft < 8000) return; lastSoft = t; ping('check'); }
 
   var _save = store.save;
   store.save = function (n, m) { _save.call(store, n, m); ping('register', '', n, m); };
@@ -90,9 +110,9 @@
   }
 
   ping('open');
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) ping('check'); });
-  window.addEventListener('focus', function () { ping('check'); });
-  window.addEventListener('pageshow', function () { ping('check'); });
-  window.addEventListener('online', function () { ping('check'); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) softCheck(); });
+  window.addEventListener('focus', softCheck);
+  window.addEventListener('pageshow', softCheck);
+  window.addEventListener('online', softCheck);
   setInterval(function () { if (!document.hidden) ping('check'); }, 15000);
 })();
