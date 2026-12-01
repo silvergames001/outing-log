@@ -41,7 +41,9 @@ const wOf = (g, r) => (g.wins || []).concat((r && r.wins) || []);
 // ---- 같은 이름 + 같은 매니저 = 같은 학생 (기기·브라우저가 달라도 한 명으로 취급) ----
 const IDX = 'epx:idx'; // '이름|매니저' -> 대표 id
 const nk = (s) => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
-const keyOf = (n, m) => nk(n) + '|' + nk(m);
+// 매니저는 한글 이름만으로 비교: Ⓜ️·M·S 같은 뒤 표기가 바뀌어도 같은 학생으로 취급 (한글이 없으면 전체 글자로 비교)
+const mk = (s) => String(s || '').normalize('NFC').replace(/[^가-힣]/g, '') || nk(s);
+const keyOf = (n, m) => nk(n) + '|' + mk(m);
 const SEV = { active: 0, paused: 1, banned: 2 };
 // 대표 기록 우선순위: 차단된 기록 먼저, 그다음 가장 오래된 기록
 const rank = (a, b) => (SEV[b.status] === 2) - (SEV[a.status] === 2) || (a.first || 0) - (b.first || 0);
