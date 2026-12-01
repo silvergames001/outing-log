@@ -782,19 +782,24 @@ function placeTabs(id){
 }
 /* 타임 아웃·영구 밴 상태에서 누르면 현재 상태 + 해제 버튼 */
 /* 전체 영구 밴 중에 한 학생만 해제: 나머지 학생은 개별 영구 밴으로 바꿔 두고, 전체 영구 밴은 풀어서 이 학생만 정상으로 */
+/* 요청을 하나씩 차례로 보냄: 한꺼번에 보내면 서버에서 서로 덮어써서 일부 학생이 안 바뀌고 한 번 더 눌러야 했음 */
+const seq=(arr,fn)=>arr.reduce((p,x)=>p.then(()=>fn(x)),Promise.resolve());
+const refreshAfter=p=>p.then(()=>loadStudents(),e=>loadStudents().catch(()=>{}).then(()=>{throw e}));
 function releaseOne(id){
-  const others=students.filter(x=>x.id!==id&&x.status!=='banned');
-  const keep=(glob.wins||[]).filter(w=>w.s!==w.e);
-  return Promise.all(others.map(x=>api({action:'set',id:x.id,status:'banned',wins:[]},'/api/students')))
-    .then(()=>api({action:'setglobal',wins:keep},'/api/students'))
-    .then(()=>loadStudents());
+  return loadStudents().then(()=>{    // 최신 상태 기준으로 계산
+    const others=students.filter(x=>x.id!==id&&x.status!=='banned');
+    const keep=(glob.wins||[]).filter(w=>w.s!==w.e);
+    return refreshAfter(seq(others,x=>api({action:'set',id:x.id,status:'banned',wins:[]},'/api/students'))
+      .then(()=>api({action:'setglobal',wins:keep},'/api/students')));
+  });
 }
 /* 전체 해제: 전체 밴을 풀고, 개별 타임 아웃·영구 밴 학생도 모두 정상으로 되돌림 */
 function releaseAll(){
-  const rest=students.filter(r=>(r.status&&r.status!=='active')||(r.wins&&r.wins.length));
-  return api({action:'setglobal',wins:[]},'/api/students')
-    .then(()=>Promise.all(rest.map(r=>api({action:'set',id:r.id,status:'active',wins:[]},'/api/students'))))
-    .then(()=>loadStudents());
+  return loadStudents().then(()=>{    // 최신 상태 기준으로 계산
+    const rest=students.filter(r=>(r.status&&r.status!=='active')||(r.wins&&r.wins.length));
+    return refreshAfter(api({action:'setglobal',wins:[]},'/api/students')
+      .then(()=>seq(rest,r=>api({action:'set',id:r.id,status:'active',wins:[]},'/api/students'))));
+  });
 }
 function viewState(id){
   const r=id?students.find(x=>x.id===id):null;
